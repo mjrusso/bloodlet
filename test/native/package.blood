@@ -1,0 +1,5 @@
+Package {
+    name: "sample.native"
+    deps: [Dep { name: "bloodlet", allow_ffi: true }]
+    ffi: Ffi { symbols: ["sample_native_*"] }
+}

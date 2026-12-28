@@ -1,0 +1,164 @@
+namespace sample.native
+
+@export("sample_native_count")
+pub fn count(data: [u8], byte: u8) -> u64 {
+    let n = 0u64
+    for b in data { if b == byte { n += 1 } }
+    n
+}
+
+@export("sample_native_divide")
+pub fn divide(a: i64, b: i64) -> i64 { a / b }
+
+@export("sample_native_add_i8")
+pub fn add_i8(a: i8, b: i8) -> i8 { a + b }
+
+@export("sample_native_same_u64")
+pub fn same_u64(n: u64) -> u64 { n }
+
+@export("sample_native_half")
+pub fn half(x: f64) -> f64 { x / 2.0 }
+
+@export("sample_native_half_f32")
+pub fn half_f32(x: f32) -> f32 { x / 2.0 }
+
+@export("sample_native_invert")
+pub fn invert(b: bool) -> bool { !b }
+
+@export("sample_native_nothing")
+pub fn nothing() {}
+
+@export("sample_native_repeat")
+pub fn repeat(data: [u8], times: u64, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    let repeated = std.bytes.Bytes.new()
+    for _ in 0..times { repeated.push_bytes(data) }
+    env.binary(repeated.view_of())
+}
+
+@export("sample_native_check_even")
+pub fn check_even(n: i64, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    if n % 2 != 0 { return env.raise("$n is odd, naïvely") }
+    env.str("$n is even")
+}
+
+@export("sample_native_sum")
+pub fn sum(numbers: [f64]) -> f64 {
+    let total = 0.0
+    for n in numbers { total += n }
+    total
+}
+
+@export("sample_native_sums")
+pub fn sums(
+    a: [i8], b: [i16], c: [i32], d: [i64], e: [u16], f: [u32], g: [u64], h: [f32], i: [f64], j: [bool],
+    env: bloodlet.Env,
+) -> bloodlet.Term needs { bloodlet.Nif } {
+    let total = 0
+    for n in a { total += n.to_i64() }
+    for n in b { total += n.to_i64() }
+    for n in c { total += n.to_i64() }
+    for n in d { total += n }
+    let unsigned = 0u64
+    for n in e { unsigned += n.to_u64() }
+    for n in f { unsigned += n.to_u64() }
+    for n in g { unsigned += n }
+    let real = 0.0
+    for n in h { real += n.to_f64() }
+    for n in i { real += n }
+    let trues = 0i64
+    for x in j { if x { trues += 1 } }
+    env.tuple([env.int(total), env.uint(unsigned), env.float(real), env.int(trues)])
+}
+
+@export("sample_native_describe")
+pub fn describe(data: [u8], env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    if data.len() == 0 { return env.error(env.atom("empty")) }
+    let bytes: Vec<bloodlet.Term> = []
+    for b in data { bytes.push(env.uint(b.to_u64())) }
+    env.ok(env.map([
+        (env.atom("bytes"), env.list(bytes)),
+        (env.atom("copy"), env.binary(data)),
+        (env.str("naïve"), env.tuple([env.bool(true), env.bool(false), env.nil()])),
+        (env.atom("é"), env.list([])),
+    ]))
+}
+
+@export("sample_native_fail")
+pub fn fail(how: u8, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    let one = env.int(1)
+    if how == 0 { return env.list([one, env.raise("no")]) }
+    if how == 1 { return env.map([(one, one), (one, one)]) }
+    if how == 2 { return env.float(1.0 / 0.0) }
+    if how == 3 { return env.atom("a".repeat(256)) }
+    env.int(1 / (how.to_i64() - 4))
+}
+
+@export("sample_native_reciprocal")
+pub fn reciprocal(x: f64) -> f64 { 1.0 / x }
+
+@export("sample_native_even")
+pub fn even(n: i64) -> bool { n % 2 == 0 }
+
+@export("sample_native_takes_term")
+pub fn takes_term(term: bloodlet.Term) {}
+
+pub struct Words { counts: Map<str, u64> }
+
+@export("sample_native_new_words")
+pub fn new_words(env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    env.resource(Words { counts: Map.new() })
+}
+
+/// With `times` set to zero, the trap occurs after the map update.
+@export("sample_native_add_word")
+pub fn add_word(words: bloodlet.Resource, word: [u8], times: u64) -> u64 needs { bloodlet.Nif } {
+    let key = std.text.from_utf8_lossy(word)
+    words.with(|mut w: Words| -> u64 {
+        let count = (w.counts.get(key) ?? 0) + times
+        w.counts.insert(key.clone(), count)
+        count * times / times
+    })
+}
+
+@export("sample_native_words")
+pub fn words(words: bloodlet.Resource, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    words.with(|mut w: Words| -> bloodlet.Term {
+        let pairs: Vec<(bloodlet.Term, bloodlet.Term)> = []
+        for (word, count) in w.counts.entries() { pairs.push((env.str(word), env.uint(count))) }
+        env.map(pairs)
+    })
+}
+
+@derive(Copy)
+pub struct Number { value: i64 }
+
+@export("sample_native_new_number")
+pub fn new_number(n: i64, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    env.resource(Number { value: n })
+}
+
+@export("sample_native_move_number")
+pub fn move_number(
+    from: bloodlet.Resource, to: bloodlet.Resource, amount: i64, env: bloodlet.Env,
+) -> bloodlet.Term needs { bloodlet.Nif } {
+    let left = from.with(|mut n: Number| -> i64 { n.value -= amount; n.value })
+    let right = to.with(|mut n: Number| -> i64 { n.value += amount; n.value })
+    env.tuple([env.int(left), env.int(right)])
+}
+
+@export("sample_native_use_twice")
+pub fn use_twice(number: bloodlet.Resource) -> i64 needs { bloodlet.Nif } {
+    number.with(|mut a: Number| -> i64 { number.with(|mut b: Number| -> i64 { a.value + b.value }) })
+}
+
+@export("sample_native_watch")
+pub fn watch(number: bloodlet.Resource, fd: i32, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    env.notify_readable(number, fd)
+    env.atom("ok")
+}
+
+@export("sample_native_unwatch")
+pub fn unwatch(number: bloodlet.Resource, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    env.stop_notifying(number)
+    env.atom("ok")
+}
