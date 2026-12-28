@@ -1,0 +1,18 @@
+/// Makes PNG thumbnails.
+namespace image_example
+
+@export("image_example_thumbnail")
+pub fn thumbnail(data: [u8], width: u32, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    match (try scale(data, width.to_u64())) {
+        .Ok(png) => env.ok(env.binary(png)),
+        .Err(e) => env.error(env.str("$e")),
+    }
+}
+
+/// Preserves the aspect ratio and never enlarges the image.
+fn scale(data: [u8], width: u64) -> Vec<u8> fails { image.Error } {
+    let source = image.decode(data, image.Caps.default())?
+    let w = std.num.clamp(width, 1, source.w.to_u64())
+    let h = std.num.max(source.h.to_u64() * w / source.w.to_u64(), 1)
+    image.png_encode(image.resample(source, w.to_u32(), h.to_u32(), .Lanczos)?)?
+}

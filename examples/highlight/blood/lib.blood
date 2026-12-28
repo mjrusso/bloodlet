@@ -1,0 +1,33 @@
+/// Splits source code into tokens for syntax highlighting.
+namespace highlight_example
+
+/// Returns one list of `{tone, text}` for each line.
+@export("highlight_example_tokens")
+pub fn tokens(code: [u8], language: [u8], env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    let text = std.text.from_utf8_lossy(code)
+    let lexer = syntax.start(std.text.from_utf8_lossy(language))
+    let lines: Vec<bloodlet.Term> = []
+    let spans: Vec<syntax.Span> = []
+    for line in text.lines() {
+        spans.clear()
+        syntax.lex_line(mut lexer, line, mut spans)
+        let tokens: Vec<bloodlet.Term> = []
+        for span in spans {
+            tokens.push(env.tuple([env.atom(tone_name(span.tone)), env.str(line[span.start..span.end])]))
+        }
+        lines.push(env.list(tokens))
+    }
+    env.list(lines)
+}
+
+fn tone_name(tone: syntax.Tone) -> str {
+    match tone {
+        .Keyword => "keyword",
+        .StringLit => "string",
+        .Comment => "comment",
+        .Number => "number",
+        .Type => "type",
+        .Function => "function",
+        _ => "other",
+    }
+}

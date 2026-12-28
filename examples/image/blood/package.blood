@@ -1,0 +1,8 @@
+Package {
+    name: "image_example"
+    deps: [
+        Dep { name: "bloodlet", allow_ffi: true },
+        Dep { name: "image", source: .Blood },
+    ]
+    ffi: Ffi { symbols: ["image_example_*"] }
+}

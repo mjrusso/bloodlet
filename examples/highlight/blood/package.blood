@@ -1,0 +1,8 @@
+Package {
+    name: "highlight_example"
+    deps: [
+        Dep { name: "bloodlet", allow_ffi: true },
+        Dep { name: "syntax", source: .Blood },
+    ]
+    ffi: Ffi { symbols: ["highlight_example_*"] }
+}

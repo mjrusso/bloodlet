@@ -1,0 +1,9 @@
+Package {
+    name: "terminal_example"
+    deps: [
+        Dep { name: "bloodlet", allow_ffi: true },
+        Dep { name: "pty", source: .Blood, allow_ffi: true },
+        Dep { name: "vt", source: .Blood },
+    ]
+    ffi: Ffi { symbols: ["terminal_example_*"] }
+}

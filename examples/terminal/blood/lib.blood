@@ -1,0 +1,184 @@
+/// Runs a command on a pseudoterminal (PTY) and renders its output.
+namespace terminal_example
+
+priv const READ_BYTES: u64 = 65_536
+
+pub struct Terminal {
+    screen: vt.Terminal,
+    /// `finish` takes ownership of the child and leaves the screen available.
+    child: Option<pty.Pty>,
+    /// Pending input and terminal replies.
+    input: std.bytes.Bytes,
+}
+
+/// Lets `start` give C the address of `drop_terminal`.
+extern service Symbols {
+    @c_symbol("terminal_example_drop") fn drop_terminal() -> std.ffi.CFn<fn(u64) -> ()>;
+}
+
+/// If `finish` never ran, the child still needs to be stopped when the BEAM releases the resource.
+@export("terminal_example_drop")
+pub fn drop_terminal(box: u64) {
+    provide { std.os.Libc, pty.PtySys } {
+        if bloodlet.unbox<Terminal>(box) is .Some(t) { stop(move t) }
+    }
+}
+
+fn stop(move t: Terminal) needs { std.os.Libc, pty.PtySys } {
+    let Terminal { child, .. } = move t
+    if move child is .Some(c) { let _ = c.kill_and_close() }
+}
+
+@export("terminal_example_start")
+pub fn start(command: [u8], rows: u16, cols: u16, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif, Symbols, std.os.Libc, pty.PtySys } {
+    match (try spawn(std.text.from_utf8_lossy(command), pty.WinSize.new(rows, cols))) {
+        .Err(e) => env.error(env.str("$e")),
+        .Ok(child) => {
+            let t = Terminal {
+                screen: vt.Terminal.with_config(vt.Config.new(rows.to_u64(), cols.to_u64())),
+                child: .Some(move child),
+                input: std.bytes.Bytes.new(),
+            }
+            match env.resource_with(move t, Symbols.drop_terminal()) {
+                .Ok(term) => env.ok(term),
+                .Err(refused) => {
+                    stop(move refused)
+                    env.raise("could not allocate a terminal resource")
+                },
+            }
+        },
+    }
+}
+
+fn spawn(command: str, size: pty.WinSize) -> pty.Pty needs { std.os.Libc, pty.PtySys } fails { std.sys.IoError } {
+    let child = pty.Pty.spawn("/bin/sh", ["-c", command.clone()], pty.SpawnOptions {
+        env: .Overlay { set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")], unset: [] },
+        size,
+    })?
+    // Without this, reading and writing could block one of the BEAM's schedulers.
+    let failed: Option<i32> = try {
+        std.os.fcntl_nonblocking(fd_of(child), true)?
+        .None
+    } catch {
+        std.os.Errno { code } => .Some(code),
+    }
+    if failed is .Some(code) {
+        let _ = child.kill_and_close()
+        fail std.sys.io_of(code, command)
+    }
+    child
+}
+
+fn fd_of(child: pty.Pty) -> i32 { child.wait_handle().as_raw_fd() ?? -1 }
+
+/// Updates the screen and registers for more output. Returns `:closed` on EOF or a fatal read error.
+@export("terminal_example_read")
+pub fn read(terminal: bloodlet.Resource, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif, std.os.Libc, pty.PtySys } {
+    terminal.with(|mut t: Terminal| -> bloodlet.Term {
+        let output = std.bytes.Bytes.with_capacity(READ_BYTES)
+        let open = false
+        match move t.child {
+            .None => t.child = .None,
+            .Some(c) => {
+                open = read_output(mut c, mut output)
+                if open { env.notify_readable(terminal, fd_of(c)) } else { env.stop_notifying(terminal) }
+                t.child = .Some(move c)
+            },
+        }
+        t.screen.feed(output.view_of())
+        // Terminal replies, including cursor positions, share the input queue with keystrokes.
+        let events: Vec<vt.Event> = []
+        t.screen.drain_events(mut events)
+        for ev in events { if ev is .Reply(reply) { t.input.push_bytes(reply.view_of()) } }
+        flush(terminal, env, mut t)
+        env.atom(if open { "ok" } else { "closed" })
+    })
+}
+
+/// Reads without blocking until EOF, a read error or the `READ_BYTES` threshold.
+fn read_output(mut c: pty.Pty, mut output: std.bytes.Bytes) -> bool needs { std.os.Libc, pty.PtySys } {
+    while output.len() < READ_BYTES {
+        let n = try { c.read_within(mut output, std.time.millis(0))? } catch {
+            std.sys.IoError { kind, .. } => return (kind is .TimedOut) || (kind is .WouldBlock),
+        }
+        if n == 0 { return false }
+    }
+    true
+}
+
+@export("terminal_example_write")
+pub fn write(terminal: bloodlet.Resource, data: [u8], env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif, std.os.Libc, pty.PtySys } {
+    terminal.with(|mut t: Terminal| {
+        t.input.push_bytes(data)
+        flush(terminal, env, mut t)
+    })
+    env.atom("ok")
+}
+
+/// Flushes pending input and requests a writable notification if the PTY would block.
+fn flush(terminal: bloodlet.Resource, env: bloodlet.Env, mut t: Terminal) needs { bloodlet.Nif, std.os.Libc, pty.PtySys } {
+    match move t.child {
+        .None => t.child = .None,
+        .Some(c) => {
+            if !write_input(mut c, mut t.input) { env.notify_writable(terminal, fd_of(c)) }
+            t.child = .Some(move c)
+        },
+    }
+}
+
+/// Returns true when the input buffer is empty.
+fn write_input(mut c: pty.Pty, mut input: std.bytes.Bytes) -> bool needs { std.os.Libc, pty.PtySys } {
+    let sent = 0u64
+    let blocked = false
+    while !blocked && sent < input.len() {
+        sent += try { c.write_some(input.view_of()[sent..input.len()])? } catch {
+            std.sys.IoError { kind, .. } if kind is .WouldBlock => {
+                blocked = true
+                0
+            },
+            // Discard pending input on a fatal write error.
+            std.sys.IoError { .. } => input.len() - sent,
+        }
+    }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(input.view_of()[sent..input.len()])
+    input = move rest
+    !blocked
+}
+
+@export("terminal_example_resize")
+pub fn resize(terminal: bloodlet.Resource, cols: u16, rows: u16, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif, pty.PtySys } {
+    terminal.with(|mut t: Terminal| -> bloodlet.Term {
+        t.screen.resize(rows.to_u64(), cols.to_u64())
+        if t.child is .Some(c) {
+            if (try c.resize(pty.WinSize.new(rows, cols))) is .Err(e) {
+                return env.error(env.str("$e"))
+            }
+        }
+        env.atom("ok")
+    })
+}
+
+@export("terminal_example_screen")
+pub fn screen(terminal: bloodlet.Resource, html: bool, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    terminal.with(|mut t: Terminal| -> bloodlet.Term {
+        env.str(if html { t.screen.format_html(0) } else { t.screen.format_plain(0) })
+    })
+}
+
+/// Closes the PTY and returns the exit status, or `nil` if already closed.
+@export("terminal_example_finish")
+pub fn finish(terminal: bloodlet.Resource, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif, std.os.Libc, pty.PtySys } {
+    env.stop_notifying(terminal)
+    let child = terminal.with(|mut t: Terminal| -> Option<pty.Pty> {
+        std.mem.replace<Option<pty.Pty>>(mut t.child, .None)
+    })
+    match move child {
+        .None => env.nil(),
+        .Some(c) => match c.close() {
+            .Exited(code) => env.tuple([env.atom("exited"), env.uint(code.to_u64())]),
+            .Signaled(signal) => env.tuple([env.atom("signaled"), env.uint(signal.to_u64())]),
+            .Unknown => env.atom("unknown"),
+        },
+    }
+}

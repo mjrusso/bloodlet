@@ -1,0 +1,8 @@
+/// Generates unified diffs.
+namespace diff_example
+
+/// Returns a patch that turns `old` into `new`. It is empty if they are the same.
+@export("diff_example_unified")
+pub fn unified(old: [u8], new: [u8], env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+    env.binary(diff.format_unified(old, new, "old", "new", 3).view_of())
+}

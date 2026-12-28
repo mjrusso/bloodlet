@@ -1,0 +1,25 @@
+Package {
+    name: "diff_example"
+    deps: [
+        Dep { name: "bloodlet", allow_ffi: true },
+        Dep {
+            name: "diff"
+            source: .Blood
+            allow_ffi: true
+            // The functions that the package exports to C. This example doesn't use them.
+            allow_callbacks: [
+                "blood_diff_abi_version",
+                "blood_diff_lines",
+                "blood_diff_patch",
+                "blood_diff_unified",
+                "blood_differ_free",
+                "blood_differ_lines",
+                "blood_differ_new",
+                "blood_differ_unified",
+                "blood_edit_find",
+                "blood_edit_replace",
+            ]
+        },
+    ]
+    ffi: Ffi { symbols: ["diff_example_*"] }
+}
