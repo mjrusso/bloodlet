@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bloodlet</title>
+    <link rel="icon" href="data:," />
+    <meta name="description" content="Write Elixir NIFs in Blood." />
+    <style>
+      :root {
+        background: #fcf7ed;
+        color: #251a16;
+        font-family: system-ui, sans-serif;
+        font-size: 106.25%;
+        line-height: 1.6;
+      }
+
+      body {
+        max-width: 46rem;
+        margin: 0 auto;
+        padding: 1.5rem 1rem 2rem;
+      }
+
+      h1 {
+        margin: 0 0 1.75rem;
+      }
+
+      h1 img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+
+      h2 {
+        margin: 1.5rem 0 0.5rem;
+        font-size: 1.15rem;
+      }
+
+      pre {
+        margin: 0.5rem 0 1.25rem;
+        padding: 0.75rem;
+        background: #f4ead9;
+        overflow-x: auto;
+        font-size: clamp(12px, 3.6vw, 0.9rem);
+        line-height: 1.5;
+        tab-size: 2;
+      }
+
+      @media (max-width: 26rem) {
+        pre {
+          margin-inline: -1rem;
+          padding-inline: 0.625rem;
+        }
+      }
+
+      ul {
+        margin: 0;
+        padding-left: 1.25rem;
+      }
+
+      li {
+        margin: 0.3rem 0;
+      }
+
+      a {
+        color: #a3161c;
+        text-underline-offset: 0.16em;
+      }
+
+      a:hover {
+        color: #6b3a73;
+      }
+
+      a:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 3px;
+      }
+
+      ::selection {
+        background: #a3161c;
+        color: #fff;
+      }
+
+      footer {
+        margin-top: 2.5rem;
+        padding-top: 1.25rem;
+        border-top: 1px solid #ddd0b8;
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1><img src="assets/bloodlet.png" width="1280" height="640" alt="Bloodlet" /></h1>
+
+      <p>
+        Bloodlet lets you write functions in <a href="https://blood-lang.org">Blood</a>
+        and call them directly from Elixir. When you build your application,
+        <a href="https://hexdocs.pm/mix/Mix.html">Mix</a> (Elixir’s build tool)
+        compiles each Blood function you declare with <code>defnif</code> into
+        a native implemented function (NIF) that runs inside the Erlang virtual
+        machine (the BEAM).
+      </p>
+
+      <h2>Example</h2>
+      <p>
+        Let’s write a function in Blood that counts how often a byte occurs
+        in a binary, then call it from Elixir.
+      </p>
+      <pre><code>iex&gt; MyApp.Bytes.count("banana", ?a)
+3</code></pre>
+
+      <p>
+        In the Elixir module, use <code>defnif</code> to declare the function.
+        The <code>package</code> option names the Blood package that implements it.
+        We’ll call ours <code>bytes</code>.
+      </p>
+      <pre><code>defmodule MyApp.Bytes do
+  use Bloodlet,
+    otp_app: :my_app,
+    package: "bytes"
+
+  defnif count(data, byte)
+end</code></pre>
+
+      <p>
+        Implement the function in Blood. The export name
+        <code>bytes_count</code> combines the package name and the function name.
+      </p>
+      <pre><code>namespace bytes
+
+@export("bytes_count")
+pub fn count(
+    data: [u8], byte: u8,
+) -&gt; u64 {
+    let n = 0u64
+    for b in data {
+        if b == byte { n += 1 }
+    }
+    n
+}</code></pre>
+
+      <h2>When to use Bloodlet</h2>
+      <p>
+        Use Bloodlet when you want to call Blood functions directly from Elixir
+        without the overhead of communicating with a separate process.
+      </p>
+      <p>
+        <strong>A NIF can crash the BEAM.</strong> Bloodlet converts most Blood
+        runtime errors into Elixir exceptions, but a fatal native error can
+        terminate the entire VM.
+      </p>
+      <p>
+        If you need process isolation,
+        use <a href="https://mjrusso.github.io/bloodline/">Bloodline</a>.
+      </p>
+
+      <h2>More examples</h2>
+      <p>
+        See how to <a href="https://github.com/mjrusso/bloodlet/tree/main/examples/diff">compare files</a>,
+        <a href="https://github.com/mjrusso/bloodlet/tree/main/examples/highlight">highlight source code</a>,
+        <a href="https://github.com/mjrusso/bloodlet/tree/main/examples/image">generate thumbnails</a>
+        or <a href="https://github.com/mjrusso/bloodlet/tree/main/examples/terminal">run a terminal emulator</a>.
+      </p>
+
+      <h2>Getting started</h2>
+      <p>
+        Bloodlet runs on Linux and macOS. Blood is pre-alpha, so use the
+        version listed in the installation instructions.
+      </p>
+      <ul>
+        <li><a href="https://github.com/mjrusso/bloodlet#installation">Install Bloodlet</a></li>
+        <li><a href="https://github.com/mjrusso/bloodlet#your-first-nif">Write a NIF and call it from Elixir</a></li>
+        <li><a href="https://github.com/mjrusso/bloodlet#supported-types-and-limitations">Check supported argument and return types</a></li>
+        <li><a href="https://github.com/mjrusso/bloodlet#keeping-values-between-calls">Keep a Blood value between calls</a></li>
+      </ul>
+
+      <p>
+        <a href="https://hex.pm/packages/bloodlet">Hex package</a> ·
+        <a href="https://hexdocs.pm/bloodlet/">Documentation</a> ·
+        <a href="https://github.com/mjrusso/bloodlet">Source on GitHub</a>
+      </p>
+    </main>
+    <footer>
+      Copyright &copy; 2026 <a href="https://mjrusso.com">Michael Russo</a>.
+      Licensed under the
+      <a href="https://github.com/mjrusso/bloodlet/blob/main/LICENSE">Apache License 2.0</a>.
+    </footer>
+  </body>
+</html>
