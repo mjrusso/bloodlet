@@ -1,0 +1,5 @@
+/// Blood bindings for Elixir terms, exceptions and resources.
+Package {
+    name: "bloodlet"
+    ffi: Ffi { symbols: ["bloodlet_*"] }
+}

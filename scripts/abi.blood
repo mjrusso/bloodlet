@@ -1,0 +1,29 @@
+
+// Compiled as part of the bloodlet namespace to reach the private handle fields.
+// The ABI check reads the declarations from IR and never runs this entry.
+extern service Symbols {
+    @c_symbol("bloodlet_test_drop") fn drop() -> std.ffi.CFn<fn(u64) -> ()>;
+}
+
+pub fn main() {
+    provide { Nif, Symbols } {
+        let env = Env { raw: 1 }
+        let resource = Resource { raw: 1 }
+        let item = env.int(1)
+        let _ = env.uint(1)
+        let _ = env.float(1.0)
+        let _ = env.atom("ok")
+        let _ = env.str("ok")
+        let _ = env.list([item])
+        let _ = env.tuple([item])
+        let _ = env.map([(item, item)])
+        let _ = env.raise("error")
+        let _ = Nif.env_resource(env, 1, drop_box<i64>)
+        let _ = Nif.env_resource_with(env, 1, Symbols.drop())
+        env.notify_readable(resource, 0)
+        env.stop_notifying(resource)
+        let _ = Nif.resource_enter(resource)
+        Nif.resource_leave(resource)
+        Nif.resource_mismatch(resource)
+    }
+}

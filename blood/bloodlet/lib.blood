@@ -1,0 +1,172 @@
+/// Constructs Elixir terms and raises exceptions from exported Blood functions.
+///
+///     @export("native_divide")
+///     pub fn divide(a: i64, b: i64, env: bloodlet.Env) -> bloodlet.Term needs { bloodlet.Nif } {
+///         if b == 0 { return env.error(env.atom("division_by_zero")) }
+///         env.ok(env.int(a / b))
+///     }
+namespace bloodlet
+
+/// Functions in the C code that Bloodlet generates.
+pub extern service Nif {
+    fn env_raise(env: Env, message: [u8]) -> Term = "bloodlet_env_raise"
+    fn env_int(env: Env, value: i64) -> Term = "bloodlet_env_int"
+    fn env_uint(env: Env, value: u64) -> Term = "bloodlet_env_uint"
+    fn env_float(env: Env, value: f64) -> Term = "bloodlet_env_float"
+    fn env_atom(env: Env, name: [u8]) -> Term = "bloodlet_env_atom"
+    fn env_binary(env: Env, data: [u8]) -> Term = "bloodlet_env_binary"
+    fn env_list(env: Env, items: [Term]) -> Term = "bloodlet_env_list"
+    fn env_tuple(env: Env, items: [Term]) -> Term = "bloodlet_env_tuple"
+    fn env_map(env: Env, keys: [Term], values: [Term]) -> Term = "bloodlet_env_map"
+    fn env_resource(env: Env, box: u64, drop: fn(u64) -> ()) -> Term = "bloodlet_env_resource"
+    fn env_resource_with(env: Env, box: u64, drop: std.ffi.CFn<fn(u64) -> ()>) -> Term = "bloodlet_env_resource_with"
+    fn env_notify(env: Env, resource: Resource, fd: i32, writable: bool) = "bloodlet_env_notify"
+    fn env_stop_notifying(env: Env, resource: Resource) = "bloodlet_env_stop_notifying"
+    fn resource_enter(resource: Resource) -> u64 = "bloodlet_resource_enter"
+    fn resource_leave(resource: Resource) = "bloodlet_resource_leave"
+    fn resource_mismatch(resource: Resource) = "bloodlet_resource_mismatch"
+}
+
+/// An Elixir term. Don't keep it after the function returns.
+@repr(transparent) @derive(Copy)
+pub struct Term { priv raw: u64 }
+
+/// The environment for constructing Elixir terms. Valid only during the current NIF call.
+@repr(transparent) @derive(Copy)
+pub struct Env { priv raw: u64 }
+
+pub fn Env.int(e: Env, value: i64) -> Term needs { Nif } { Nif.env_int(e, value) }
+
+pub fn Env.uint(e: Env, value: u64) -> Term needs { Nif } { Nif.env_uint(e, value) }
+
+/// The NIF raises `ArgumentError` if `value` is infinite or NaN.
+pub fn Env.float(e: Env, value: f64) -> Term needs { Nif } { Nif.env_float(e, value) }
+
+pub fn Env.bool(e: Env, value: bool) -> Term needs { Nif } { e.atom(if value { "true" } else { "false" }) }
+
+pub fn Env.nil(e: Env) -> Term needs { Nif } { e.atom("nil") }
+
+/// The BEAM never frees atoms, so don't make them from input.
+pub fn Env.atom(e: Env, name: str) -> Term needs { Nif } { Nif.env_atom(e, std.bytes.of_str(name)) }
+
+pub fn Env.binary(e: Env, data: [u8]) -> Term needs { Nif } { Nif.env_binary(e, data) }
+
+/// A binary with the string's bytes.
+pub fn Env.str(e: Env, text: str) -> Term needs { Nif } { Nif.env_binary(e, std.bytes.of_str(text)) }
+
+pub fn Env.list(e: Env, items: [Term]) -> Term needs { Nif } { Nif.env_list(e, items) }
+
+pub fn Env.tuple(e: Env, items: [Term]) -> Term needs { Nif } { Nif.env_tuple(e, items) }
+
+/// The NIF raises `ArgumentError` if two keys are the same.
+pub fn Env.map(e: Env, pairs: [(Term, Term)]) -> Term needs { Nif } {
+    let keys: Vec<Term> = []
+    let values: Vec<Term> = []
+    for (key, value) in pairs {
+        keys.push(key)
+        values.push(value)
+    }
+    Nif.env_map(e, keys, values)
+}
+
+/// `{:ok, value}`
+pub fn Env.ok(e: Env, value: Term) -> Term needs { Nif } { e.tuple([e.atom("ok"), value]) }
+
+/// `{:error, reason}`
+pub fn Env.error(e: Env, reason: Term) -> Term needs { Nif } { e.tuple([e.atom("error"), reason]) }
+
+/// Use `return env.raise(message)` to raise `Bloodlet.Error` and stop executing the Blood function.
+pub fn Env.raise(e: Env, message: str) -> Term needs { Nif } { Nif.env_raise(e, std.bytes.of_str(message)) }
+
+/// Stores `value` across NIF calls and returns an Elixir reference. The BEAM releases the
+/// resource after garbage collection reclaims the last reference. Exceeding the limit of
+/// 65,534 resources per loaded library raises `Bloodlet.Error`.
+pub fn Env.resource<T: std.Portable + std.Storable>(e: Env, move value: T) -> Term needs { Nif } {
+    match std.hot.try_box_new_shared<T>(move value) {
+        .Ok(box) => Nif.env_resource(e, box, drop_box<T>),
+        .Err(_) => e.raise("a module can't have more than 65,534 resources at once"),
+    }
+}
+
+/// Stores a value that requires explicit cleanup. The exported `drop` function runs on a
+/// worker thread. It must call `unbox` to take ownership of the value before releasing it.
+///
+/// Closing a file requires a system call.
+///
+///     @export("native_close_file")
+///     pub fn close_file(box: u64) {
+///         provide { std.os.Libc } { if bloodlet.unbox<File>(box) is .Some(f) { f.close() } }
+///     }
+///
+///     extern service Symbols {
+///         @c_symbol("native_close_file") fn close_file() -> std.ffi.CFn<fn(u64) -> ()>;
+///     }
+///
+/// Pass `Symbols.close_file()` as the second argument to `resource_with`.
+/// Returns `.Ok(term)` on success. On failure, `.Err(value)` leaves cleanup to the caller.
+pub fn Env.resource_with<T: std.Portable + std.Storable + ?Discard>(
+    e: Env, move value: T, drop: std.ffi.CFn<fn(u64) -> ()>,
+) -> Result<Term, T> needs { Nif } {
+    match std.hot.try_box_new_shared<T>(move value) {
+        .Ok(box) => {
+            let term = Nif.env_resource_with(e, box, drop)
+            if term.raw != 0 { return .Ok(term) }
+            match unbox<T>(box) {
+                .Some(original) => .Err(move original),
+                .None => trap<Result<Term, T>>(),
+            }
+        },
+        .Err(refused) => .Err(move refused),
+    }
+}
+
+/// Takes the value out of `box`. For the `drop` function of `Env.resource_with`.
+pub fn unbox<T: std.Storable + ?Discard>(box: u64) -> Option<T> { std.hot.try_box_into_inner<T>(box) }
+
+/// Sends `{:select, resource, :undefined, :ready_input}` to the caller once when `fd` becomes
+/// readable or the remote endpoint closes. Register again when the next read would block.
+/// Pass the resource to the NIF as an argument and use the same nonblocking `fd` each time.
+///
+/// The BEAM retains the resource until the caller exits or a NIF calls `Env.stop_notifying`.
+/// Stop notifications before another process takes ownership.
+pub fn Env.notify_readable(e: Env, r: Resource, fd: i32) needs { Nif } { Nif.env_notify(e, r, fd, false) }
+
+/// Like `Env.notify_readable`, but sends `:ready_output` when `fd` can be written.
+pub fn Env.notify_writable(e: Env, r: Resource, fd: i32) needs { Nif } { Nif.env_notify(e, r, fd, true) }
+
+/// Ends all notifications for the resource. Call it before closing the file descriptor. Bloodlet
+/// watches a duplicate, which keeps the file or socket open until the notifications end.
+pub fn Env.stop_notifying(e: Env, r: Resource) needs { Nif } { Nif.env_stop_notifying(e, r) }
+
+/// The BEAM can call this on any thread, so the box must come from `try_box_new_shared`.
+priv fn drop_box<T: std.Storable>(box: u64) { let _ = std.hot.try_box_drop<T>(box) }
+
+/// A handle to a stored value. The handle is valid only during the current NIF call.
+@repr(transparent) @derive(Copy)
+pub struct Resource { priv raw: u64 }
+
+/// Gives `f` exclusive, mutable access to the stored value.
+///
+/// A type mismatch raises `ArgumentError`. If `f` traps, the value may be partially modified.
+/// Nesting `with` calls on the same resource traps and raises `Bloodlet.Error`.
+/// After either trap, subsequent attempts to access the value raise `Bloodlet.Error`.
+pub fn Resource.with<T: std.Storable + ?Discard, R: ?Discard>(r: Resource, f: |mut T| -> R from { f }) -> R needs { Nif } {
+    let box = Nif.resource_enter(r)
+    match std.hot.try_with_box_mut<T, R>(box, f) {
+        .Some(result) => {
+            Nif.resource_leave(r)
+            result
+        },
+        .None => {
+            if box != 0 { Nif.resource_mismatch(r) }
+            // The C code raises the exception that describes the refusal in place of this trap.
+            trap<R>()
+        },
+    }
+}
+
+priv fn trap<R: ?Discard>() -> R {
+    assert false
+    // Never runs, but Blood has no expression that gives a trap the type R.
+    trap<R>()
+}
