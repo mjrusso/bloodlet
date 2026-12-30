@@ -24,10 +24,10 @@ Blood programs in separate operating system processes.
 ## Installation
 
 Bloodlet runs on Linux and macOS. Blood is still in pre-alpha, and Bloodlet supports
-version 0.0.25. Other versions may work but are untested.
+version 0.0.28. Other versions may work but are untested.
 
 You need Elixir 1.20 or later, Erlang's development headers, a C compiler and
-`blood` 0.0.25 on your `PATH`. If the compiler can't find `erl_nif.h`, install
+`blood` 0.0.28 on your `PATH`. If the compiler can't find `erl_nif.h`, install
 the development headers for your version of Erlang/OTP.
 
 Follow the [Blood installation instructions](https://github.com/anomalyco/blood#get-started),
@@ -35,8 +35,8 @@ then select the version below. If you use Nix, see
 [Other installation options](#other-installation-options).
 
 ```sh
-blood toolchain install 0.0.25
-blood toolchain default 0.0.25
+blood toolchain install 0.0.28
+blood toolchain default 0.0.28
 ```
 
 ### Set up your Mix project
