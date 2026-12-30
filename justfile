@@ -59,8 +59,8 @@ update-blood:
     fi
     sed -i "s/${old//./\\.}/$new/g" workspace.blood README.md
     # These start new shells, which have the new version.
-    nix develop .#ci -c blood rewrite --from "$old" --to "$new" --apply --allow-dirty
     nix develop .#ci -c blood pkg update
+    nix develop .#ci -c blood rewrite --from "$old" --to "$new" --apply --allow-dirty
     echo "Blood $old -> $new"
 
 # Print the version of Blood that workspace.blood pins.
