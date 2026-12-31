@@ -1,6 +1,7 @@
 ![Bloodlet](site/assets/bloodlet.png)
 
 [![Hex][hex-badge]][hex] [![HexDocs][docs-badge]][docs]
+[![BloodPkg](https://bloodpkg.org/badge/mjrusso/bloodlet.svg)](https://bloodpkg.org/pkg/mjrusso/bloodlet/)
 
 # Bloodlet
 
